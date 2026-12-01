@@ -72,9 +72,11 @@ import java.util.stream.Collectors;
 
 import static java.util.Objects.nonNull;
 import static java.util.Objects.requireNonNull;
+import static java.util.Objects.requireNonNullElse;
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.apache.commons.lang3.StringUtils.isNotEmpty;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
+import static org.springframework.http.HttpStatus.BAD_GATEWAY;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -420,8 +422,11 @@ public abstract class SuperController {
             Object clazz = response.status() > 300 ? ErrorResponse.class : UserProfileCreationResponse.class;
             return JsonFeignResponseUtil.toResponseEntity(response, clazz);
         } catch (FeignException ex) {
-            log.error("{}:: UserProfile api failed:: status code {}", loggingComponentName, ex.status());
-            throw new ExternalApiException(HttpStatus.valueOf(ex.status()), "UserProfile api failed!!");
+            var failure = requireNonNullElse(ex.getCause(), ex);
+            log.error("{}:: UserProfile api failed:: status code {}, cause {}",
+                    loggingComponentName, ex.status(), failure.getClass().getSimpleName());
+            throw new ExternalApiException(requireNonNullElse(HttpStatus.resolve(ex.status()), BAD_GATEWAY),
+                    "UserProfile api failed!!");
         }
     }
 

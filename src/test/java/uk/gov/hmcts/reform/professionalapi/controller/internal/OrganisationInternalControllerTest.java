@@ -2,13 +2,17 @@ package uk.gov.hmcts.reform.professionalapi.controller.internal;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import feign.FeignException;
 import feign.Request;
 import feign.Response;
+import feign.RetryableException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.MockitoAnnotations;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,8 +23,10 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import uk.gov.hmcts.reform.professionalapi.controller.advice.ExceptionMapper;
 import uk.gov.hmcts.reform.professionalapi.controller.advice.ResourceNotFoundException;
 import uk.gov.hmcts.reform.professionalapi.controller.feign.UserProfileFeignClient;
 import uk.gov.hmcts.reform.professionalapi.controller.request.InvalidRequest;
@@ -58,6 +64,7 @@ import uk.gov.hmcts.reform.professionalapi.service.PaymentAccountService;
 import uk.gov.hmcts.reform.professionalapi.service.ProfessionalUserService;
 import uk.gov.hmcts.reform.professionalapi.service.impl.PrdEnumServiceImpl;
 
+import java.net.ConnectException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,9 +81,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static uk.gov.hmcts.reform.professionalapi.controller.constants.ProfessionalApiConstants.ORG_NAME;
 import static uk.gov.hmcts.reform.professionalapi.controller.constants.ProfessionalApiConstants.ORG_STATUS;
 
@@ -572,6 +584,41 @@ class OrganisationInternalControllerTest {
 
         verify(organisationServiceMock, times(1)).getOrganisationByOrgIdentifier(orgId);
         verify(professionalUserServiceMock, times(1)).findProfessionalUserById(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"v1,-1,502", "v2,-1,502", "v1,999,502", "v1,400,400", "v2,409,409", "v1,503,503"})
+    void activationReportsFeignTransportFailureAndPreservesHttpErrors(
+            String version, int upstreamStatus, int expectedStatus) throws Exception {
+        var orgId = organisation.getOrganisationIdentifier();
+        organisation.setUsers(List.of(new SuperUser()));
+        when(organisationServiceMock.getOrganisationByOrgIdentifier(orgId)).thenReturn(organisation);
+        when(professionalUserServiceMock.findProfessionalUserById(any())).thenReturn(professionalUser);
+        var request = Request.create(Request.HttpMethod.POST, "http://user-profile/v1/userprofile",
+                Collections.emptyMap(), Request.Body.empty(), null);
+        var failure = upstreamStatus == -1
+                ? new RetryableException(-1, "Connection refused", request.httpMethod(),
+                        new ConnectException("Connection refused"), request)
+                : FeignException.errorStatus("createUserProfile",
+                        Response.builder().request(request).status(upstreamStatus).build());
+        when(userProfileFeignClient.createUserProfile(any(UserProfileCreationRequest.class))).thenThrow(failure);
+        var body = version.equals("v1") ? organisationCreationRequest : organisationOtherOrgsCreationRequest;
+        body.setStatus("ACTIVE");
+        body.setContactInformation(List.of());
+
+        MockMvcBuilders.standaloneSetup(organisationInternalController, organisationInternalControllerV2)
+                .setControllerAdvice(new ExceptionMapper()).build()
+                .perform(put("/refdata/internal/" + version + "/organisations/" + orgId)
+                        .contentType(APPLICATION_JSON)
+                        .content(new ObjectMapper().writeValueAsString(body)))
+                .andExpect(status().is(expectedStatus))
+                .andExpect(jsonPath("$.errorMessage").value("UserProfile api failed!!"))
+                .andExpect(jsonPath("$.errorDescription").value("UserProfile api failed!!"));
+
+        verify(userProfileFeignClient).createUserProfile(any(UserProfileCreationRequest.class));
+        verify(professionalUserServiceMock, never()).persistUser(any());
+        verify(organisationServiceMock, never()).updateOrganisation(any(), anyString(), any());
+        verify(organisationServiceMock, never()).deleteOrgAttribute(any(), anyString());
     }
 
     @Test
