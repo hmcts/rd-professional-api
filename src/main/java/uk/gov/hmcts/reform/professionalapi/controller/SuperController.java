@@ -455,16 +455,10 @@ public abstract class SuperController {
         var roles = newUserCreationRequest.getRoles();
         var professionalUser = validateInviteUserRequestAndCreateNewUserObject(newUserCreationRequest,
                 removeEmptySpaces(organisationIdentifier), roles);
-        ResponseEntity<Object> inviteResponse;
         if (newUserCreationRequest.isResendInvite() && resendInviteEnabled) {
-            inviteResponse = reInviteExpiredUser(newUserCreationRequest, professionalUser, roles,
-                    organisationIdentifier);
-        } else {
-            inviteResponse = inviteNewUserToOrganisation(newUserCreationRequest, professionalUser, roles);
+            return reInviteExpiredUser(newUserCreationRequest, professionalUser, roles, organisationIdentifier);
         }
-
-        professionalUserService.saveAllUserAccessTypes(professionalUser, newUserCreationRequest.getUserAccessTypes());
-        return inviteResponse;
+        return inviteNewUserToOrganisation(newUserCreationRequest, professionalUser, roles);
     }
 
     private ResponseEntity<Object> inviteNewUserToOrganisation(NewUserCreationRequest newUserCreationRequest,
@@ -481,6 +475,8 @@ public abstract class SuperController {
             professionalUser.setUserIdentifier(userProfileCreationResponse.getIdamId());
             responseBody = professionalUserService.addNewUserToAnOrganisation(professionalUser, roles,
                     prdEnumService.findAllPrdEnums());
+            professionalUserService.saveAllUserAccessTypes(professionalUser,
+                    newUserCreationRequest.getUserAccessTypes());
         } else {
             log.error(loggingComponentName + String.format(IDAM_ERROR_MESSAGE,
                     responseEntity.getStatusCode().value()));
