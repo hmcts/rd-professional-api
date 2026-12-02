@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.MockitoAnnotations;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,6 +20,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import uk.gov.hmcts.reform.professionalapi.controller.advice.ErrorResponse;
+import uk.gov.hmcts.reform.professionalapi.controller.advice.ExternalApiException;
 import uk.gov.hmcts.reform.professionalapi.controller.advice.ResourceNotFoundException;
 import uk.gov.hmcts.reform.professionalapi.controller.feign.UserProfileFeignClient;
 import uk.gov.hmcts.reform.professionalapi.controller.request.InvalidRequest;
@@ -29,6 +31,7 @@ import uk.gov.hmcts.reform.professionalapi.controller.request.UserProfileCreatio
 import uk.gov.hmcts.reform.professionalapi.controller.request.validator.OrganisationCreationRequestValidator;
 import uk.gov.hmcts.reform.professionalapi.controller.request.validator.impl.OrganisationIdentifierValidatorImpl;
 import uk.gov.hmcts.reform.professionalapi.controller.response.BulkCustomerOrganisationsDetailResponse;
+import uk.gov.hmcts.reform.professionalapi.controller.response.NewUserResponse;
 import uk.gov.hmcts.reform.professionalapi.controller.response.OrganisationsDetailResponse;
 import uk.gov.hmcts.reform.professionalapi.controller.response.OrganisationsDetailResponseV2;
 import uk.gov.hmcts.reform.professionalapi.controller.response.UserProfileCreationResponse;
@@ -61,9 +64,11 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -296,7 +301,7 @@ class SuperControllerTest {
         UserProfileCreationResponse userProfileCreationResponse = new UserProfileCreationResponse();
         userProfileCreationResponse.setIdamId(UUID.randomUUID().toString());
         userProfileCreationResponse.setIdamRegistrationResponse(201);
-        String userId = UUID.randomUUID().toString();
+        final UUID savedUserId = UUID.randomUUID();
 
         ObjectMapper mapper = new ObjectMapper();
         String body = mapper.writeValueAsString(userProfileCreationResponse);
@@ -304,6 +309,13 @@ class SuperControllerTest {
         when(userProfileFeignClient.createUserProfile(any(UserProfileCreationRequest.class)))
                 .thenReturn(Response.builder().request(mock(Request.class)).body(body, Charset.defaultCharset())
                         .status(200).build());
+
+        when(professionalUserServiceMock.addNewUserToAnOrganisation(any(), eq(newUserCreationRequest.getRoles()),
+                eq(prdEnumList))).thenAnswer(call -> {
+                    ProfessionalUser newUser = call.getArgument(0);
+                    newUser.setId(savedUserId);
+                    return new NewUserResponse(newUser);
+                });
 
         ResponseEntity<?> actual = superController.inviteUserToOrganisation(newUserCreationRequest, orgId);
 
@@ -314,6 +326,50 @@ class SuperControllerTest {
         verify(professionalUserServiceMock, times(1))
                 .findProfessionalUserByEmailAddress("some@email.com");
         verify(prdEnumServiceMock, times(1)).findAllPrdEnums();
+
+        var invitedUser = ArgumentCaptor.forClass(ProfessionalUser.class);
+        verify(professionalUserServiceMock)
+                .saveAllUserAccessTypes(invitedUser.capture(), eq(newUserCreationRequest.getUserAccessTypes()));
+        assertThat(invitedUser.getValue().getId()).isEqualTo(savedUserId);
+        assertThat(invitedUser.getValue().getUserIdentifier()).isEqualTo(userProfileCreationResponse.getIdamId());
+    }
+
+    @Test
+    void preservesUserProfileUnauthorisedWithoutWritingAccessTypes() {
+        String orgId = organisation.getOrganisationIdentifier();
+        organisation.setStatus(OrganisationStatus.ACTIVE);
+        when(organisationServiceMock.getOrganisationByOrgIdentifier(orgId)).thenReturn(organisation);
+        when(userProfileFeignClient.createUserProfile(any(UserProfileCreationRequest.class)))
+                .thenReturn(Response.builder().request(mock(Request.class))
+                        .body("{\"errorMessage\":\"Unauthorised\"}", Charset.defaultCharset())
+                        .status(401).build());
+        lenient().doThrow(new ExternalApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Access write failed"))
+                .when(professionalUserServiceMock).saveAllUserAccessTypes(any(), any());
+
+        var response = superController.inviteUserToOrganisation(newUserCreationRequest, orgId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getBody()).isInstanceOfSatisfying(ErrorResponse.class,
+                error -> assertThat(error.getErrorMessage()).isEqualTo("Unauthorised"));
+        verify(userProfileFeignClient).createUserProfile(any(UserProfileCreationRequest.class));
+        verify(professionalUserServiceMock, never()).addNewUserToAnOrganisation(any(), any(), any());
+        verify(professionalUserServiceMock, never()).saveAllUserAccessTypes(any(), any());
+        verify(professionalUserRepository, never()).save(any());
+    }
+
+    @Test
+    void doesNotWriteAccessTypesWithoutACreatedUser() {
+        String orgId = organisation.getOrganisationIdentifier();
+        organisation.setStatus(OrganisationStatus.ACTIVE);
+        when(organisationServiceMock.getOrganisationByOrgIdentifier(orgId)).thenReturn(organisation);
+        when(userProfileFeignClient.createUserProfile(any(UserProfileCreationRequest.class)))
+                .thenReturn(Response.builder().request(mock(Request.class)).status(204).build());
+
+        var response = superController.inviteUserToOrganisation(newUserCreationRequest, orgId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        verify(professionalUserServiceMock, never()).addNewUserToAnOrganisation(any(), any(), any());
+        verify(professionalUserServiceMock, never()).saveAllUserAccessTypes(any(), any());
     }
 
     @Test
@@ -368,7 +424,8 @@ class SuperControllerTest {
         UserProfileCreationResponse userProfileCreationResponse = new UserProfileCreationResponse();
         userProfileCreationResponse.setIdamId(UUID.randomUUID().toString());
         userProfileCreationResponse.setIdamRegistrationResponse(201);
-        String userId = UUID.randomUUID().toString();
+        professionalUser.setId(UUID.randomUUID());
+        professionalUser.setUserIdentifier(userProfileCreationResponse.getIdamId());
 
         ObjectMapper mapper = new ObjectMapper();
         String body = mapper.writeValueAsString(userProfileCreationResponse);
@@ -388,6 +445,8 @@ class SuperControllerTest {
         verify(professionalUserServiceMock, times(1))
                 .findProfessionalUserByEmailAddress("some@email.com");
         verify(prdEnumServiceMock, times(0)).findAllPrdEnums();
+        verify(professionalUserServiceMock, never()).saveAllUserAccessTypes(any(), any());
+        verify(professionalUserRepository, never()).save(any());
     }
 
 
@@ -424,6 +483,7 @@ class SuperControllerTest {
         verify(professionalUserServiceMock, times(1))
                 .findProfessionalUserByEmailAddress("some@email.com");
         verify(prdEnumServiceMock, times(0)).findAllPrdEnums();
+        verify(professionalUserServiceMock, never()).saveAllUserAccessTypes(any(), any());
     }
 
     @Test
