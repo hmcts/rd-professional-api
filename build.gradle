@@ -377,7 +377,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation group: 'org.flywaydb', name: 'flyway-core', version: '11.14.1'
     runtimeOnly group: 'org.flywaydb', name: 'flyway-database-postgresql', version: '11.14.1'
-    implementation group: 'org.postgresql', name: 'postgresql', version: '42.7.13'
+    implementation group: 'org.postgresql', name: 'postgresql', version: '42.7.15'
 
     implementation group: 'com.google.guava', name: 'guava', version: '33.6.0-jre'
 
