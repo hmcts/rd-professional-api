@@ -892,7 +892,7 @@ class ProfessionalExternalUserFunctionalTest extends AuthorizationFunctionalTest
         log.info("deleteMultipleAddressesOfOrganisationShouldBeForbiddenWhenLDOff :: STARTED");
 
         setUpOrgTestData();
-        setUpUserBearerTokens(List.of(puiUserManager, puiCaseManager, puiOrgManager, puiFinanceManager, caseworker));
+        setUpUserBearerTokens(List.of(puiOrgManager));
 
         var deleteMultipleAddressRequest01 = new DeleteMultipleAddressRequest(UUID.randomUUID().toString());
         var deleteMultipleAddressRequest02 = new DeleteMultipleAddressRequest(UUID.randomUUID().toString());
@@ -910,7 +910,7 @@ class ProfessionalExternalUserFunctionalTest extends AuthorizationFunctionalTest
     void deleteMultipleAddressesOfOrganisationShouldBe404Failure() {
         log.info("deleteMultipleAddressesOfOrganisationShouldBeSuccess :: STARTED");
         setUpOrgTestData();
-        setUpUserBearerTokens(List.of(puiUserManager, puiCaseManager, puiOrgManager, puiFinanceManager, caseworker));
+        setUpUserBearerTokens(List.of(puiOrgManager));
 
         var deleteMultipleAddressRequest = new DeleteMultipleAddressRequest(UUID.randomUUID().toString());
         var requestArrayList = new ArrayList<>(List.of(deleteMultipleAddressRequest));
@@ -929,7 +929,7 @@ class ProfessionalExternalUserFunctionalTest extends AuthorizationFunctionalTest
     void deleteMultipleAddressesOfOrganisationShouldBeSuccess() {
         log.info("deleteMultipleAddressesOfOrganisationShouldBeSuccess :: STARTED");
         setUpOrgTestData();
-        setUpUserBearerTokens(List.of(puiUserManager, puiCaseManager, puiOrgManager, puiFinanceManager, caseworker));
+        setUpUserBearerTokens(List.of(puiOrgManager));
 
         Map<String, Object> response = professionalApiClient.retrieveOrganisationByOrgIdExternal(OK,
                 professionalApiClient.getMultipleAuthHeaders(pomBearerToken));
