@@ -1,7 +1,7 @@
 spring:
   flyway:
     schemas: DBREFDATA
-    locations: classpath:db/testmigration
+    locations: classpath:db/migration
     out-of-order: true
 
   jpa:
